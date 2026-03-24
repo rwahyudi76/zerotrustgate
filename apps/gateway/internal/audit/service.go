@@ -9,21 +9,21 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
-	"gitlab.com/w11ga/zerotrustgate/gateway/pkg/logger"
+	"go.uber.org/zap"
 )
 
 // Event represents a security event to be logged.
 type Event struct {
-	Layer     string
-	Decision  string         // BLOCK | ALLOW | ALERT | WARN
-	EventType string         // jwt_stolen | honeypot_hit | cert_revoked | …
-	Severity  string         // critical | high | medium | low | info
-	Reason    string
-	IP        string
-	UserAgent string
+	Layer       string
+	Decision    string         // BLOCK | ALLOW | ALERT | WARN
+	EventType   string         // jwt_stolen | honeypot_hit | cert_revoked | …
+	Severity    string         // critical | high | medium | low | info
+	Reason      string
+	IP          string
+	UserAgent   string
 	WorkspaceID string
-	UserID    string
-	Metadata  map[string]any
+	UserID      string
+	Metadata    map[string]any
 }
 
 // Service writes security events to both PostgreSQL (persistent) and
@@ -31,11 +31,12 @@ type Event struct {
 type Service struct {
 	db  *pgxpool.Pool
 	rdb *redis.Client
-	log *logger.Logger
+	log *zap.SugaredLogger
 }
 
-func NewService(db *pgxpool.Pool, rdb *redis.Client, log *logger.Logger) *Service {
-	return &Service{db: db, rdb: rdb, log: log}
+func NewService(db *pgxpool.Pool, rdb *redis.Client) *Service {
+	log, _ := zap.NewProduction()
+	return &Service{db: db, rdb: rdb, log: log.Sugar()}
 }
 
 // Log persists a security event asynchronously so it never blocks the request path.
@@ -43,12 +44,7 @@ func (s *Service) Log(ctx context.Context, ev Event) {
 	go s.write(ev)
 }
 
-// LogSync is the synchronous version used in tests or where ordering matters.
-func (s *Service) LogSync(ctx context.Context, ev Event) error {
-	return s.write(ev)
-}
-
-func (s *Service) write(ev Event) error {
+func (s *Service) write(ev Event) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 
@@ -60,14 +56,14 @@ func (s *Service) write(ev Event) error {
 		 (id, workspace_id, user_id, event_type, severity, layer, decision, reason, ip, user_agent, metadata)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::inet, $10, $11)`,
 		id,
-		nullStr(ev.WorkspaceID),
-		nullStr(ev.UserID),
+		nilIfEmpty(ev.WorkspaceID),
+		nilIfEmpty(ev.UserID),
 		ev.EventType,
 		ev.Severity,
 		ev.Layer,
 		ev.Decision,
 		ev.Reason,
-		nullStr(ev.IP),
+		nilIfEmpty(ev.IP),
 		ev.UserAgent,
 		metadata,
 	)
@@ -75,7 +71,7 @@ func (s *Service) write(ev Event) error {
 		s.log.Warnw("audit write failed", "error", err, "event_type", ev.EventType)
 	}
 
-	// Publish to Redis channel for real-time dashboard
+	// Publish to Redis channel for real-time dashboard streaming
 	payload, _ := json.Marshal(map[string]any{
 		"id":         id,
 		"event_type": ev.EventType,
@@ -88,7 +84,7 @@ func (s *Service) write(ev Event) error {
 	})
 	s.rdb.Publish(ctx, "ztg:events:security", payload) //nolint:errcheck
 
-	// Log at appropriate zap level
+	// Mirror to structured log at appropriate severity
 	switch ev.Severity {
 	case "critical":
 		s.log.Errorw("security_event",
@@ -102,35 +98,24 @@ func (s *Service) write(ev Event) error {
 		)
 	default:
 		s.log.Infow("security_event",
-			"event_type", ev.EventType, "layer", ev.Layer,
-			"decision", ev.Decision, "reason", ev.Reason,
+			"event_type", ev.EventType, "layer", ev.Layer, "decision", ev.Decision,
 		)
 	}
-
-	return err
 }
 
-// Handler returns HTTP handlers for the events management API.
+// ── HTTP Handler ──────────────────────────────────────────────────
+
 func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
 
 type Handler struct{ svc *Service }
 
-func (h *Handler) ListEvents(w http.ResponseWriter, r *http.Request) {
-	// TODO: implement with pagination, filters (severity, layer, workspace, date range)
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-func (h *Handler) GetEvent(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
-
-func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
-	w.WriteHeader(http.StatusNotImplemented)
-}
+func (h *Handler) List(w http.ResponseWriter, r *http.Request)   { w.WriteHeader(http.StatusNotImplemented) }
+func (h *Handler) Get(w http.ResponseWriter, r *http.Request)    { w.WriteHeader(http.StatusNotImplemented) }
+func (h *Handler) Export(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotImplemented) }
 
 // ── Helpers ──────────────────────────────────────────────────────
 
-func nullStr(s string) any {
+func nilIfEmpty(s string) any {
 	if s == "" {
 		return nil
 	}

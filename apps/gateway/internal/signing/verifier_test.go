@@ -30,7 +30,7 @@ func setupService(t *testing.T) (*Service, *miniredis.Miniredis) {
 		TimestampWindow: 5 * time.Minute,
 		NonceTTL:        10 * time.Minute,
 	}
-	svc := NewService(rdb, cfg, &noopAudit{})
+	svc := NewService(nil, rdb, cfg)
 	return svc, mr
 }
 
@@ -166,8 +166,3 @@ func TestVerify_WrongKey(t *testing.T) {
 	}
 }
 
-// ── Stubs ────────────────────────────────────────────────────────
-
-type noopAudit struct{}
-
-func (n *noopAudit) Log(_ context.Context, _ interface{}) {}

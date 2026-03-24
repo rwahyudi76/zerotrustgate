@@ -1,38 +1,45 @@
 package config
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 )
 
 // Config is the root configuration struct for ZeroTrustGate.
 type Config struct {
-	Port       string
-	LogLevel   string
+	Port        int
+	LogLevel    string
 	DatabaseURL string
-	RedisURL   string
+	RedisURL    string
+	NATSURL     string
+	CORSOrigins []string
+
 	TLS        TLSConfig
 	JWT        JWTConfig
-	IPRep      IPRepConfig
+	Reputation IPRepConfig
 	Geo        GeoConfig
 	Signing    SigningConfig
 	Honeypot   HoneypotConfig
+	Policy     PolicyConfig
 	RateLimit  RateLimitConfig
-	CORS       CORSConfig
 	Qdrant     QdrantConfig
-	NATSURL    string
 	Encryption EncryptionConfig
 	HSM        HSMConfig
 }
 
 type TLSConfig struct {
-	CertFile            string
-	KeyFile             string
-	CACertFile          string
-	RequireClientCert   bool
-	MinVersion          string // "1.2" or "1.3"
+	CertFile          string
+	KeyFile           string
+	CACertFile        string
+	RequireClientCert bool
+	MinVersion        string // "1.2" or "1.3"
 }
 
 type JWTConfig struct {
@@ -45,9 +52,9 @@ type JWTConfig struct {
 }
 
 type IPRepConfig struct {
-	AbuseIPDBKey     string
-	BlockThreshold   int
-	CacheTTL         time.Duration
+	AbuseIPDBKey   string
+	BlockThreshold int
+	CacheTTL       time.Duration
 }
 
 type GeoConfig struct {
@@ -66,9 +73,14 @@ type SigningConfig struct {
 }
 
 type HoneypotConfig struct {
-	Enabled         bool
-	TarpitDelayMS   int
-	AutoBanHours    int
+	Enabled       bool
+	TarpitDelayMS int
+	AutoBanHours  int
+}
+
+type PolicyConfig struct {
+	OPAEnabled bool
+	OPAURL     string
 }
 
 type RateLimitConfig struct {
@@ -77,36 +89,33 @@ type RateLimitConfig struct {
 	WorkspacePerMin int
 }
 
-type CORSConfig struct {
-	Origins []string
-}
-
 type QdrantConfig struct {
-	URL                    string
-	CollectionThreats      string
-	CollectionIPBehavior   string
+	URL                     string
+	CollectionThreats       string
+	CollectionIPBehavior    string
 	CollectionTokenBehavior string
 }
 
 type EncryptionConfig struct {
-	Key string // 64-char hex = AES-256-GCM key
+	Key string
 }
 
 type HSMConfig struct {
-	Enabled     bool
-	DriverPath  string
-	TokenLabel  string
-	PIN         string
+	Enabled    bool
+	DriverPath string
+	TokenLabel string
+	PIN        string
 }
 
 // Load reads configuration from environment variables.
-func Load() *Config {
-	return &Config{
-		Port:        getEnv("PORT", "8443"),
+func Load() (*Config, error) {
+	cfg := &Config{
+		Port:        getInt("PORT", 8443),
 		LogLevel:    getEnv("LOG_LEVEL", "info"),
-		DatabaseURL: mustEnv("DATABASE_URL"),
+		DatabaseURL: getEnv("DATABASE_URL", ""),
 		RedisURL:    getEnv("REDIS_URL", "redis://localhost:6380/0"),
 		NATSURL:     getEnv("NATS_URL", "nats://localhost:4223"),
+		CORSOrigins: getCSV("CORS_ORIGINS"),
 		TLS: TLSConfig{
 			CertFile:          getEnv("TLS_CERT_FILE", "certs/server.crt"),
 			KeyFile:           getEnv("TLS_KEY_FILE", "certs/server.key"),
@@ -115,14 +124,14 @@ func Load() *Config {
 			MinVersion:        getEnv("TLS_MIN_VERSION", "1.3"),
 		},
 		JWT: JWTConfig{
-			PrivateKeyFile:  getEnv("JWT_PRIVATE_KEY_FILE", "certs/jwt.key"),
-			PublicKeyFile:   getEnv("JWT_PUBLIC_KEY_FILE", "certs/jwt.pub"),
-			AccessTokenTTL:  getDuration("JWT_ACCESS_TOKEN_TTL", 15*time.Minute),
-			RefreshTokenTTL: getDuration("JWT_REFRESH_TOKEN_TTL", 7*24*time.Hour),
-			FingerprintSecret: []byte(mustEnv("JWT_FINGERPRINT_SECRET")),
-			StrictIPBinding: getBool("JWT_STRICT_IP_BINDING", false),
+			PrivateKeyFile:    getEnv("JWT_PRIVATE_KEY_FILE", "certs/jwt.key"),
+			PublicKeyFile:     getEnv("JWT_PUBLIC_KEY_FILE", "certs/jwt.pub"),
+			AccessTokenTTL:    getDuration("JWT_ACCESS_TOKEN_TTL", 15*time.Minute),
+			RefreshTokenTTL:   getDuration("JWT_REFRESH_TOKEN_TTL", 7*24*time.Hour),
+			FingerprintSecret: []byte(getEnv("JWT_FINGERPRINT_SECRET", "")),
+			StrictIPBinding:   getBool("JWT_STRICT_IP_BINDING", false),
 		},
-		IPRep: IPRepConfig{
+		Reputation: IPRepConfig{
 			AbuseIPDBKey:   getEnv("ABUSEIPDB_API_KEY", ""),
 			BlockThreshold: getInt("IP_REP_BLOCK_THRESHOLD", 70),
 			CacheTTL:       getDuration("IP_REP_CACHE_TTL", time.Hour),
@@ -145,13 +154,14 @@ func Load() *Config {
 			TarpitDelayMS: getInt("HONEYPOT_TARPIT_DELAY_MS", 30_000),
 			AutoBanHours:  getInt("HONEYPOT_AUTO_BAN_HOURS", 24),
 		},
+		Policy: PolicyConfig{
+			OPAEnabled: getBool("OPA_ENABLED", false),
+			OPAURL:     getEnv("OPA_URL", "http://localhost:8181"),
+		},
 		RateLimit: RateLimitConfig{
 			IPPerMin:        getInt("RATE_LIMIT_IP_PER_MIN", 100),
 			TokenPerMin:     getInt("RATE_LIMIT_TOKEN_PER_MIN", 60),
 			WorkspacePerMin: getInt("RATE_LIMIT_WORKSPACE_PER_MIN", 10_000),
-		},
-		CORS: CORSConfig{
-			Origins: getCSV("CORS_ORIGINS"),
 		},
 		Qdrant: QdrantConfig{
 			URL:                     getEnv("QDRANT_URL", "http://localhost:6335"),
@@ -160,7 +170,7 @@ func Load() *Config {
 			CollectionTokenBehavior: getEnv("QDRANT_COLLECTION_TOKEN_BEHAVIOR", "token_behaviors"),
 		},
 		Encryption: EncryptionConfig{
-			Key: mustEnv("ENCRYPTION_KEY"),
+			Key: getEnv("ENCRYPTION_KEY", ""),
 		},
 		HSM: HSMConfig{
 			Enabled:    getBool("HSM_ENABLED", false),
@@ -169,6 +179,48 @@ func Load() *Config {
 			PIN:        getEnv("HSM_PIN", ""),
 		},
 	}
+
+	if cfg.CORSOrigins == nil {
+		cfg.CORSOrigins = []string{"https://localhost:3001"}
+	}
+
+	return cfg, nil
+}
+
+// NewDB creates a PostgreSQL connection pool.
+func NewDB(url string) (*pgxpool.Pool, error) {
+	if url == "" {
+		return nil, fmt.Errorf("DATABASE_URL is required")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	poolCfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("parse db url: %w", err)
+	}
+	poolCfg.MaxConns = 20
+	poolCfg.MinConns = 2
+
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
+	if err != nil {
+		return nil, fmt.Errorf("connect to db: %w", err)
+	}
+
+	if err := pool.Ping(ctx); err != nil {
+		return nil, fmt.Errorf("ping db: %w", err)
+	}
+
+	return pool, nil
+}
+
+// NewRedis creates a Redis client from a redis:// URL.
+func NewRedis(url string) *redis.Client {
+	opt, err := redis.ParseURL(url)
+	if err != nil {
+		opt = &redis.Options{Addr: "localhost:6380"}
+	}
+	return redis.NewClient(opt)
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
@@ -178,15 +230,6 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
-}
-
-func mustEnv(key string) string {
-	v := os.Getenv(key)
-	if v == "" {
-		// Tolerate missing env in test/dev builds; production startup validates separately
-		return ""
-	}
-	return v
 }
 
 func getBool(key string, fallback bool) bool {
@@ -233,8 +276,7 @@ func getCSV(key string) []string {
 	parts := strings.Split(v, ",")
 	result := make([]string, 0, len(parts))
 	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
+		if p = strings.TrimSpace(p); p != "" {
 			result = append(result, p)
 		}
 	}

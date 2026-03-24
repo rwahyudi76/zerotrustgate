@@ -17,92 +17,80 @@ import (
 )
 
 // Service scores incoming IPs across multiple reputation sources.
-//
-// Scoring pipeline:
-//  1. Redis cache hit → return immediately
-//  2. DB hit (recent local record) → return with staleness check
-//  3. AbuseIPDB API lookup → persist + cache
-//  4. Behavioral pattern lookup (pgvector similarity)
 type Service struct {
-	db       *pgxpool.Pool
-	rdb      *redis.Client
-	cfg      config.IPRepConfig
-	auditSvc *audit.Service
-	log      *logger.Logger
-	client   *http.Client
+	db     *pgxpool.Pool
+	rdb    *redis.Client
+	cfg    config.IPRepConfig
+	log    *logger.Logger
+	client *http.Client
 }
 
-func NewService(db *pgxpool.Pool, rdb *redis.Client, cfg config.IPRepConfig, auditSvc *audit.Service, log *logger.Logger) *Service {
+func NewService(db *pgxpool.Pool, rdb *redis.Client, cfg config.IPRepConfig, log *logger.Logger) *Service {
 	return &Service{
-		db:       db,
-		rdb:      rdb,
-		cfg:      cfg,
-		auditSvc: auditSvc,
-		log:      log,
-		client:   &http.Client{Timeout: 5 * time.Second},
+		db:     db,
+		rdb:    rdb,
+		cfg:    cfg,
+		log:    log,
+		client: &http.Client{Timeout: 5 * time.Second},
 	}
 }
 
 // Score returns the reputation score (0–100) for the given IP.
-// Higher = more malicious. Returns error only on critical failures.
-func (s *Service) Score(ctx context.Context, ip string) (int, error) {
-	// 1. Redis cache
+func (s *Service) Score(ctx context.Context, ip string) int {
 	if score, ok := s.fromCache(ctx, ip); ok {
-		return score, nil
+		return score
 	}
-
-	// 2. Local DB (within cache TTL)
 	if score, ok := s.fromDB(ctx, ip); ok {
 		s.toCache(ctx, ip, score)
-		return score, nil
+		return score
 	}
-
-	// 3. AbuseIPDB external lookup
 	score := 0
 	if s.cfg.AbuseIPDBKey != "" {
-		var err error
-		score, err = s.abuseIPDB(ctx, ip)
-		if err != nil {
-			s.log.Warnw("abuseipdb lookup failed", "ip", ip, "error", err)
-			score = 0 // fail open — don't block on API failure
+		if n, err := s.abuseIPDB(ctx, ip); err == nil {
+			score = n
 		}
 	}
-
-	// 4. Persist result
 	go s.persist(ip, score)
 	s.toCache(ctx, ip, score)
-
-	return score, nil
+	return score
 }
 
-// Middleware runs IP reputation scoring as an HTTP middleware.
-func (s *Service) Middleware() func(http.Handler) http.Handler {
+// Middleware is a package-level function for use in chi router chains.
+func Middleware(svc *Service, auditSvc *audit.Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := extractIP(r.RemoteAddr)
+			score := svc.Score(r.Context(), ip)
 
-			score, err := s.Score(r.Context(), ip)
-			if err != nil {
-				s.log.Warnw("reputation check error", "ip", ip, "error", err)
-				next.ServeHTTP(w, r)
-				return
-			}
-
-			if score > s.cfg.BlockThreshold {
-				s.auditSvc.Log(r.Context(), audit.Event{
+			if score > svc.cfg.BlockThreshold {
+				auditSvc.Log(r.Context(), audit.Event{
 					Layer:     "reputation",
 					Decision:  "BLOCK",
 					EventType: "ip_reputation_block",
 					Severity:  "high",
-					Reason:    fmt.Sprintf("IP reputation score %d exceeds threshold %d", score, s.cfg.BlockThreshold),
+					Reason:    fmt.Sprintf("IP score %d exceeds threshold %d", score, svc.cfg.BlockThreshold),
 					IP:        ip,
 				})
-				jsonError(w, "access denied — IP blocked by reputation", http.StatusForbidden)
+				jsonError(w, "access denied — IP blocked by reputation", http.StatusForbidden, "reputation")
 				return
 			}
-
 			next.ServeHTTP(w, r)
 		})
+	}
+}
+
+// CheckHandler returns a handler that returns the reputation score for an IP.
+func CheckHandler(svc *Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ip := r.PathValue("ip")
+		if net.ParseIP(ip) == nil {
+			http.Error(w, `{"error":"invalid IP"}`, http.StatusBadRequest)
+			return
+		}
+		score := svc.Score(r.Context(), ip)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"ip":%q,"score":%d,"threshold":%d,"blocked":%v}`,
+			ip, score, svc.cfg.BlockThreshold, score > svc.cfg.BlockThreshold)
 	}
 }
 
@@ -113,8 +101,8 @@ func (s *Service) fromCache(ctx context.Context, ip string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	score, err := strconv.Atoi(v)
-	return score, err == nil
+	n, err := strconv.Atoi(v)
+	return n, err == nil
 }
 
 func (s *Service) toCache(ctx context.Context, ip string, score int) {
@@ -128,11 +116,7 @@ func (s *Service) fromDB(ctx context.Context, ip string) (int, bool) {
 		`SELECT score, updated_at FROM ip_reputation WHERE ip = $1::inet`,
 		ip,
 	).Scan(&score, &updatedAt)
-	if err != nil {
-		return 0, false
-	}
-	// Stale if older than CacheTTL
-	if time.Since(updatedAt) > s.cfg.CacheTTL {
+	if err != nil || time.Since(updatedAt) > s.cfg.CacheTTL {
 		return 0, false
 	}
 	return score, true
@@ -140,13 +124,7 @@ func (s *Service) fromDB(ctx context.Context, ip string) (int, bool) {
 
 type abuseIPDBResponse struct {
 	Data struct {
-		AbuseConfidenceScore int    `json:"abuseConfidenceScore"`
-		ISP                  string `json:"isp"`
-		UsageType            string `json:"usageType"`
-		Domain               string `json:"domain"`
-		TotalReports         int    `json:"totalReports"`
-		IsPublic             bool   `json:"isPublic"`
-		IsTor                bool   `json:"isTor"`
+		AbuseConfidenceScore int `json:"abuseConfidenceScore"`
 	} `json:"data"`
 }
 
@@ -173,14 +151,12 @@ func (s *Service) abuseIPDB(ctx context.Context, ip string) (int, error) {
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return 0, err
 	}
-
 	return result.Data.AbuseConfidenceScore, nil
 }
 
 func (s *Service) persist(ip string, score int) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-
 	s.db.Exec(ctx, //nolint:errcheck
 		`INSERT INTO ip_reputation (ip, score, updated_at)
 		 VALUES ($1::inet, $2, NOW())
@@ -188,16 +164,6 @@ func (s *Service) persist(ip string, score int) {
 		ip, score,
 	)
 }
-
-// Handler returns HTTP handlers for the reputation management API.
-func NewHandler(svc *Service) *Handler { return &Handler{svc: svc} }
-
-type Handler struct{ svc *Service }
-
-func (h *Handler) GetIP(w http.ResponseWriter, r *http.Request)    { w.WriteHeader(http.StatusNotImplemented) }
-func (h *Handler) BlockIP(w http.ResponseWriter, r *http.Request)  { w.WriteHeader(http.StatusNotImplemented) }
-func (h *Handler) UnblockIP(w http.ResponseWriter, r *http.Request){ w.WriteHeader(http.StatusNotImplemented) }
-func (h *Handler) ListBlocked(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNotImplemented) }
 
 // ── Helpers ──────────────────────────────────────────────────────
 
@@ -211,8 +177,8 @@ func extractIP(remoteAddr string) string {
 	return host
 }
 
-func jsonError(w http.ResponseWriter, msg string, code int) {
+func jsonError(w http.ResponseWriter, msg string, code int, layer string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
-	fmt.Fprintf(w, `{"error":{"message":%q,"code":%d,"layer":"reputation"}}`, msg, code)
+	fmt.Fprintf(w, `{"error":{"message":%q,"code":%d,"layer":%q}}`, msg, code, layer)
 }

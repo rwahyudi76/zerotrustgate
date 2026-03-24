@@ -12,21 +12,18 @@ import (
 	"gitlab.com/w11ga/zerotrustgate/gateway/pkg/config"
 )
 
-// Service provides adaptive rate limiting per IP, per token (JWT/API key), and per workspace.
-//
+// Service provides adaptive rate limiting per IP, per token, and per workspace.
 // Algorithm: Redis sliding window counter using INCR + EXPIRE.
-// Keys: ztg:rl:ip:{ip}:{minute}  /  ztg:rl:token:{jti}:{minute}  /  ztg:rl:ws:{wsId}:{minute}
 type Service struct {
-	rdb      *redis.Client
-	cfg      config.RateLimitConfig
-	auditSvc *audit.Service
+	rdb *redis.Client
+	cfg config.RateLimitConfig
 }
 
-func NewService(rdb *redis.Client, cfg config.RateLimitConfig, auditSvc *audit.Service) *Service {
-	return &Service{rdb: rdb, cfg: cfg, auditSvc: auditSvc}
+func NewService(rdb *redis.Client, cfg config.RateLimitConfig) *Service {
+	return &Service{rdb: rdb, cfg: cfg}
 }
 
-// CheckIP increments and checks the per-IP rate limit for the current minute.
+// CheckIP increments and checks the per-IP rate limit.
 func (s *Service) CheckIP(ctx context.Context, ip string) (allowed bool, remaining int) {
 	return s.check(ctx, "ip:"+ip, s.cfg.IPPerMin)
 }
@@ -47,7 +44,7 @@ func (s *Service) check(ctx context.Context, keySuffix string, limit int) (bool,
 
 	pipe := s.rdb.Pipeline()
 	incr := pipe.Incr(ctx, key)
-	pipe.Expire(ctx, key, 2*time.Minute) // keep for 2 windows for observability
+	pipe.Expire(ctx, key, 2*time.Minute)
 	if _, err := pipe.Exec(ctx); err != nil {
 		return true, limit // fail open on Redis error
 	}
@@ -57,35 +54,33 @@ func (s *Service) check(ctx context.Context, keySuffix string, limit int) (bool,
 	if remaining < 0 {
 		remaining = 0
 	}
-
 	return count <= limit, remaining
 }
 
-// IPMiddleware enforces per-IP rate limits.
-func (s *Service) IPMiddleware() func(http.Handler) http.Handler {
+// Middleware is the package-level function that wraps Service for chi router chains.
+func Middleware(svc *Service, auditSvc *audit.Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip := extractIP(r.RemoteAddr)
-			allowed, remaining := s.CheckIP(r.Context(), ip)
+			allowed, remaining := svc.CheckIP(r.Context(), ip)
 
-			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(s.cfg.IPPerMin))
+			w.Header().Set("X-RateLimit-Limit", strconv.Itoa(svc.cfg.IPPerMin))
 			w.Header().Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
 			w.Header().Set("X-RateLimit-Reset", nextMinute())
 
 			if !allowed {
-				s.auditSvc.Log(r.Context(), audit.Event{
+				auditSvc.Log(r.Context(), audit.Event{
 					Layer:     "ratelimit",
 					Decision:  "BLOCK",
 					EventType: "rate_limit_ip",
 					Severity:  "medium",
-					Reason:    fmt.Sprintf("IP %s exceeded %d req/min", ip, s.cfg.IPPerMin),
+					Reason:    fmt.Sprintf("IP %s exceeded %d req/min", ip, svc.cfg.IPPerMin),
 					IP:        ip,
 				})
 				w.Header().Set("Retry-After", "60")
 				jsonError(w, "rate limit exceeded", http.StatusTooManyRequests)
 				return
 			}
-
 			next.ServeHTTP(w, r)
 		})
 	}
@@ -103,8 +98,8 @@ func extractIP(remoteAddr string) string {
 }
 
 func nextMinute() string {
-	next := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
-	return strconv.FormatInt(next.Unix(), 10)
+	t := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+	return strconv.FormatInt(t.Unix(), 10)
 }
 
 func jsonError(w http.ResponseWriter, msg string, code int) {

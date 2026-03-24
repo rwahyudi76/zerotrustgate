@@ -21,7 +21,7 @@ func setupService(t *testing.T) (*Service, *miniredis.Miniredis) {
 		TokenPerMin:     5,
 		WorkspacePerMin: 100,
 	}
-	svc := NewService(rdb, cfg, &noopAudit{})
+	svc := NewService(rdb, cfg)
 	return svc, mr
 }
 
@@ -128,8 +128,3 @@ func TestCheckWorkspace_AllowsUnderLimit(t *testing.T) {
 	}
 }
 
-// ── Stubs ────────────────────────────────────────────────────────
-
-type noopAudit struct{}
-
-func (n *noopAudit) Log(_ interface{}, _ interface{}) {}
