@@ -1,0 +1,87 @@
+version: "3.9"
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: ztg-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ztg
+      POSTGRES_PASSWORD: ztg_dev
+      POSTGRES_DB: zerotrustgate
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql
+      - ./apps/gateway/migrations/001_init.sql:/docker-entrypoint-initdb.d/002_schema.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ztg"]
+      interval: 10s; timeout: 5s; retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: ztg-redis
+    restart: unless-stopped
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s; timeout: 3s; retries: 5
+
+  qdrant:
+    image: qdrant/qdrant:v1.8.4
+    container_name: ztg-qdrant
+    restart: unless-stopped
+    ports:
+      - "6335:6333"
+      - "6336:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    environment:
+      QDRANT__SERVICE__GRPC_PORT: 6334
+
+  nats:
+    image: nats:2.10-alpine
+    container_name: ztg-nats
+    restart: unless-stopped
+    ports:
+      - "4223:4222"
+      - "8223:8222"
+    command: ["--jetstream", "--store_dir=/data"]
+    volumes:
+      - nats_data:/data
+
+  prometheus:
+    image: prom/prometheus:v2.51.0
+    container_name: ztg-prometheus
+    restart: unless-stopped
+    ports:
+      - "9091:9090"
+    volumes:
+      - ./infra/docker/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+
+  grafana:
+    image: grafana/grafana:10.4.0
+    container_name: ztg-grafana
+    restart: unless-stopped
+    ports:
+      - "3101:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ztg_dev
+      GF_SECURITY_ADMIN_USER: admin
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/docker/grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+
+volumes:
+  postgres_data:
+  redis_data:
+  qdrant_data:
+  nats_data:
+  prometheus_data:
+  grafana_data:

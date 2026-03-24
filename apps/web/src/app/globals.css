@@ -1,0 +1,268 @@
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&family=JetBrains+Mono:wght@400;500;600;700&display=swap");
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Base ── */
+@layer base {
+  :root {
+    --color-danger:    #dc2626;
+    --color-verified:  #10b981;
+    --color-suspicious:#f59e0b;
+    --color-surface:   #030712;
+  }
+
+  html {
+    font-family: "Inter", system-ui, -apple-system, sans-serif;
+    background-color: #030712;
+    color: #f3f4f6;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
+  ::selection {
+    background: rgba(220, 38, 38, 0.3);
+    color: #fff;
+  }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar          { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track    { background: #0a0f1a; }
+  ::-webkit-scrollbar-thumb    { background: #374151; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #4b5563; }
+}
+
+/* ── Components ── */
+@layer components {
+
+  /* Cards */
+  .card {
+    @apply rounded-xl border border-surface-700 bg-surface-900 p-5;
+  }
+
+  .card-elevated {
+    @apply card shadow-lg shadow-black/40;
+  }
+
+  /* SOC threat-level cards */
+  .card-danger {
+    @apply card border-danger-700/50 bg-danger-900/20;
+  }
+
+  .card-verified {
+    @apply card border-verified-700/50 bg-verified-700/10;
+  }
+
+  .card-suspicious {
+    @apply card border-suspicious-600/50 bg-suspicious-600/10;
+  }
+
+  /* Buttons */
+  .btn {
+    @apply inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition-all duration-150 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-surface-900 disabled:opacity-50 disabled:pointer-events-none;
+  }
+
+  .btn-danger {
+    @apply btn bg-danger text-white hover:bg-danger-700 focus:ring-danger-500;
+  }
+
+  .btn-danger-outline {
+    @apply btn border border-danger-700 text-danger-400 hover:bg-danger-900/40 focus:ring-danger-700;
+  }
+
+  .btn-verified {
+    @apply btn bg-verified-600 text-white hover:bg-verified-700 focus:ring-verified-500;
+  }
+
+  .btn-ghost {
+    @apply btn text-surface-300 hover:bg-surface-800 hover:text-white focus:ring-surface-600;
+  }
+
+  .btn-sm {
+    @apply px-3 py-1.5 text-xs;
+  }
+
+  .btn-lg {
+    @apply px-6 py-3 text-base;
+  }
+
+  /* Badges */
+  .badge {
+    @apply inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold tracking-wide;
+  }
+
+  .badge-blocked {
+    @apply badge bg-danger-900/60 text-danger-400 border border-danger-800;
+  }
+
+  .badge-suspicious {
+    @apply badge bg-suspicious-600/20 text-suspicious-400 border border-suspicious-600/40;
+  }
+
+  .badge-safe {
+    @apply badge bg-verified-700/20 text-verified-400 border border-verified-700/40;
+  }
+
+  .badge-info {
+    @apply badge bg-blue-900/40 text-blue-400 border border-blue-800/40;
+  }
+
+  .badge-neutral {
+    @apply badge bg-surface-700 text-surface-300 border border-surface-600;
+  }
+
+  /* Terminal / Code */
+  .terminal {
+    @apply font-mono rounded-xl bg-black border border-surface-700 p-5 text-sm leading-relaxed;
+  }
+
+  .terminal-line {
+    @apply block text-surface-300;
+  }
+
+  .terminal-prompt {
+    @apply text-verified-400 font-semibold;
+  }
+
+  .terminal-output {
+    @apply text-surface-200;
+  }
+
+  .terminal-error {
+    @apply text-danger-400;
+  }
+
+  /* Metric display */
+  .metric-value {
+    @apply text-3xl font-bold tabular-nums;
+  }
+
+  .metric-label {
+    @apply text-xs font-medium uppercase tracking-widest text-surface-400;
+  }
+
+  /* Layer pipeline step */
+  .layer-step {
+    @apply flex items-center gap-3 rounded-lg border border-surface-700/60 bg-surface-800/60 px-4 py-3;
+  }
+
+  .layer-step-active {
+    @apply layer-step border-danger-700/60 bg-danger-900/20;
+  }
+
+  .layer-step-pass {
+    @apply layer-step border-verified-700/40 bg-verified-700/10;
+  }
+
+  /* Inputs */
+  .input {
+    @apply w-full rounded-lg border border-surface-700 bg-surface-800 px-3 py-2 text-sm text-surface-100 placeholder:text-surface-500 focus:border-danger-600 focus:outline-none focus:ring-1 focus:ring-danger-600 transition-colors;
+  }
+
+  .input-label {
+    @apply block text-xs font-medium text-surface-400 mb-1;
+  }
+
+  /* Sidebar nav */
+  .nav-item {
+    @apply flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-surface-300 hover:bg-surface-800 hover:text-white transition-colors cursor-pointer;
+  }
+
+  .nav-item-active {
+    @apply nav-item bg-danger-900/40 text-danger-300 border border-danger-800/50;
+  }
+
+  /* Tables */
+  .table-header {
+    @apply text-xs font-semibold uppercase tracking-widest text-surface-400 px-4 py-3;
+  }
+
+  .table-cell {
+    @apply px-4 py-3 text-sm text-surface-200;
+  }
+
+  .table-row-hover {
+    @apply hover:bg-surface-800/60 transition-colors;
+  }
+
+  /* Glow effects */
+  .glow-danger {
+    box-shadow: 0 0 20px -4px rgba(220, 38, 38, 0.4);
+  }
+
+  .glow-verified {
+    box-shadow: 0 0 20px -4px rgba(16, 185, 129, 0.4);
+  }
+
+  .glow-suspicious {
+    box-shadow: 0 0 20px -4px rgba(245, 158, 11, 0.4);
+  }
+
+  /* Pulse dot */
+  .pulse-dot {
+    @apply relative inline-flex;
+  }
+
+  .pulse-dot::before {
+    content: "";
+    @apply absolute inset-0 rounded-full animate-ping opacity-75;
+    background: currentColor;
+  }
+}
+
+/* ── Utilities ── */
+@layer utilities {
+  .text-gradient-danger {
+    background: linear-gradient(135deg, #f43f5e 0%, #dc2626 50%, #9f1239 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .text-gradient-verified {
+    background: linear-gradient(135deg, #34d399 0%, #10b981 100%);
+    -webkit-background-clip: text;
+    -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+
+  .bg-scan-lines {
+    background-image: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(220, 38, 38, 0.025) 2px,
+      rgba(220, 38, 38, 0.025) 4px
+    );
+  }
+
+  .font-mono {
+    font-family: "JetBrains Mono", "Fira Code", monospace;
+  }
+}
+
+/* ── Animations ── */
+@keyframes scan {
+  0%   { transform: translateY(-100%); }
+  100% { transform: translateY(100vh); }
+}
+
+@keyframes flicker {
+  0%, 100% { opacity: 1; }
+  92%       { opacity: 1; }
+  93%       { opacity: 0.4; }
+  94%       { opacity: 1; }
+  96%       { opacity: 0.6; }
+  97%       { opacity: 1; }
+}
+
+.animate-scan {
+  animation: scan 8s linear infinite;
+}
+
+.animate-flicker {
+  animation: flicker 8s ease-in-out infinite;
+}

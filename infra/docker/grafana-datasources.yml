@@ -1,0 +1,22 @@
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    type: prometheus
+    access: proxy
+    url: http://ztg-prometheus:9090
+    isDefault: true
+    jsonData:
+      timeInterval: "15s"
+
+  - name: PostgreSQL
+    type: postgres
+    url: ztg-postgres:5432
+    database: zerotrustgate
+    user: ztg
+    secureJsonData:
+      password: ztg_dev
+    jsonData:
+      sslmode: disable
+      postgresVersion: 1600
+      timescaledb: false

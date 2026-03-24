@@ -1,0 +1,45 @@
+# Go
+*.exe
+*.test
+*.out
+vendor/
+dist/
+apps/gateway/coverage.out
+apps/gateway/coverage.xml
+
+# Node / Next.js
+node_modules/
+apps/web/.next/
+apps/web/out/
+apps/web/.env*.local
+
+# Environment secrets — NEVER commit
+.env
+.env.local
+.env.production
+
+# Certificates — generated locally, injected at runtime
+certs/
+*.key
+*.crt
+*.csr
+*.pem
+*.srl
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Docker volumes
+postgres_data/
+redis_data/
+qdrant_data/
+nats_data/
+prometheus_data/
+grafana_data/

@@ -1,0 +1,151 @@
+stages:
+  - test
+  - build
+  - deploy
+
+variables:
+  GO_VERSION: "1.22"
+  NODE_VERSION: "20"
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: "/certs"
+  REGISTRY: registry.gitlab.com/w11ga/zerotrustgate
+
+# ── Test Stage ───────────────────────────────────────────────────
+
+test:gateway:
+  stage: test
+  image: golang:${GO_VERSION}-alpine
+  services:
+    - name: redis:7-alpine
+      alias: redis
+  variables:
+    REDIS_URL: redis://redis:6379/0
+    DATABASE_URL: ""         # DB tests use in-memory mocks
+    JWT_FINGERPRINT_SECRET: "test-secret-32-bytes-for-testing"
+    ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+  before_script:
+    - apk add --no-cache gcc musl-dev
+    - cd apps/gateway
+    - go mod download
+  script:
+    - go vet ./...
+    - go test -race -coverprofile=coverage.out -covermode=atomic ./...
+    - go tool cover -func=coverage.out | grep total
+  coverage: '/total:\s+\(statements\)\s+(\d+\.\d+)%/'
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: apps/gateway/coverage.xml
+
+test:web:
+  stage: test
+  image: node:${NODE_VERSION}-alpine
+  cache:
+    key: "${CI_COMMIT_REF_SLUG}-node"
+    paths:
+      - apps/web/node_modules/
+  before_script:
+    - cd apps/web
+    - npm ci
+  script:
+    - npm run type-check
+    - npm run lint
+    - npm run test
+
+# ── Build Stage ──────────────────────────────────────────────────
+
+build:gateway:
+  stage: build
+  image: docker:24-dind
+  services:
+    - docker:24-dind
+  only:
+    - main
+    - staging
+    - develop
+  before_script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+  script:
+    - |
+      docker build \
+        --build-arg GO_VERSION=${GO_VERSION} \
+        -t ${REGISTRY}/gateway:${CI_COMMIT_SHORT_SHA} \
+        -t ${REGISTRY}/gateway:${CI_COMMIT_REF_SLUG} \
+        -f apps/gateway/Dockerfile \
+        apps/gateway/
+    - docker push ${REGISTRY}/gateway:${CI_COMMIT_SHORT_SHA}
+    - docker push ${REGISTRY}/gateway:${CI_COMMIT_REF_SLUG}
+
+build:web:
+  stage: build
+  image: docker:24-dind
+  services:
+    - docker:24-dind
+  only:
+    - main
+    - staging
+    - develop
+  before_script:
+    - docker login -u "$CI_REGISTRY_USER" -p "$CI_REGISTRY_PASSWORD" "$CI_REGISTRY"
+  script:
+    - |
+      docker build \
+        --build-arg NODE_VERSION=${NODE_VERSION} \
+        -t ${REGISTRY}/web:${CI_COMMIT_SHORT_SHA} \
+        -t ${REGISTRY}/web:${CI_COMMIT_REF_SLUG} \
+        -f apps/web/Dockerfile \
+        apps/web/
+    - docker push ${REGISTRY}/web:${CI_COMMIT_SHORT_SHA}
+    - docker push ${REGISTRY}/web:${CI_COMMIT_REF_SLUG}
+
+# ── Deploy Stage ─────────────────────────────────────────────────
+
+deploy:staging:
+  stage: deploy
+  image: alpine:3.19
+  only:
+    - staging
+  environment:
+    name: staging
+    url: https://staging.zerotrustgate.example.com
+  before_script:
+    - apk add --no-cache openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$SSH_PRIVATE_KEY" | ssh-add -
+    - mkdir -p ~/.ssh
+    - echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+  script:
+    - |
+      ssh $DEPLOY_USER@$STAGING_HOST "
+        cd /opt/zerotrustgate &&
+        docker pull ${REGISTRY}/gateway:${CI_COMMIT_SHORT_SHA} &&
+        docker pull ${REGISTRY}/web:${CI_COMMIT_SHORT_SHA} &&
+        IMAGE_TAG=${CI_COMMIT_SHORT_SHA} docker-compose up -d gateway web &&
+        docker-compose ps
+      "
+
+deploy:production:
+  stage: deploy
+  image: alpine:3.19
+  only:
+    - main
+  when: manual
+  environment:
+    name: production
+    url: https://zerotrustgate.example.com
+  before_script:
+    - apk add --no-cache openssh-client
+    - eval $(ssh-agent -s)
+    - echo "$SSH_PRIVATE_KEY" | ssh-add -
+    - mkdir -p ~/.ssh
+    - echo "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+  script:
+    - |
+      ssh $DEPLOY_USER@$PROD_HOST "
+        cd /opt/zerotrustgate &&
+        docker pull ${REGISTRY}/gateway:${CI_COMMIT_SHORT_SHA} &&
+        docker pull ${REGISTRY}/web:${CI_COMMIT_SHORT_SHA} &&
+        IMAGE_TAG=${CI_COMMIT_SHORT_SHA} docker-compose up -d gateway web &&
+        docker-compose ps
+      "
