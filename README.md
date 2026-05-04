@@ -103,3 +103,30 @@ For open source projects, say how it is licensed.
 
 ## Project status
 If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+
+---
+
+## Bahasa Indonesia
+
+### Tentang Proyek
+
+ZeroTrust Gate adalah API security gateway yang mengimplementasikan arsitektur zero-trust. Setiap request diverifikasi melalui mTLS, JWT validation, geo-blocking, rate limiting, dan RBAC — tidak ada yang dipercaya secara default.
+
+### Fitur Utama
+
+- **Mutual TLS (mTLS)** — Verifikasi dua arah antara client dan server
+- **Rate Limiting** — Pembatasan request per client untuk mencegah abuse
+- **Geo-Blocking** — Blokir traffic dari negara/region yang tidak diizinkan
+- **RBAC** — Role-Based Access Control untuk otorisasi granular
+- **Honeypot Detection** — Deteksi dan logging probe berbahaya
+- **Live Security Dashboard** — Monitor real-time semua security event
+
+### Teknologi
+
+Go, Chi Router, PostgreSQL, Redis, mTLS, JWT, Next.js, Tailwind CSS
+
+---
+
+## License
+
+This project is part of the [BaoDev.studio](https://baodev.studio/) portfolio. Source code is available for review and learning purposes.
